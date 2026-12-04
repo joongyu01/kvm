@@ -1,5 +1,5 @@
 ---
-name: kvm
+name: joongyukvm
 description: DIY USB KVM(HDMI 캡처 동글 + CH340 USB-TTL + CH9329)로 다른 PC 화면을 보고 마우스와 키보드를 조작한다. 사용자가 "kvm으로", "회사 PC 화면 봐줘", "저 PC에서 클릭해 줘", "KVM 켜줘", "내부망 PC 조작"이라고 하거나, 원격 접속이 안 되는 PC를 캡처 화면으로 다뤄야 할 때 쓴다.
 ---
 
@@ -19,7 +19,7 @@ description: DIY USB KVM(HDMI 캡처 동글 + CH340 USB-TTL + CH9329)로 다른 
   올리기: `cd code/kvm/esp32s3; python -m platformio run -t upload --upload-port COM11`. `info`가 "V30"이면 ESP32다.
   CH340 계열과 같이 꽂혀 있으면 자동 선택이 ESP32(CH343, VID 1A86)를 고르므로 기존 보드를 쓰려면 `KVM_PORT`를 지정한다.
 
-## 설치 (스킬 폴더: ~/.claude/skills/kvm/)
+## 설치 (스킬 폴더: ~/.claude/skills/joongyukvm/)
 ```
 pip install pyserial opencv-python numpy
 python kvm_viewer.py --selftest      # 장치 없이 변환 로직 검사, "selftest OK"
