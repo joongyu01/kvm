@@ -5,7 +5,7 @@ HDMI 캡처 동글과 CH9329로 다른 PC 화면을 보고 키보드와 마우�
 ## 설치
 ```
 git clone https://github.com/joongyu01/kvm ~/.claude/skills/joongyukvm
-pip install pyserial opencv-python numpy
+pip install pyserial opencv-python numpy pillow cv2-enumerate-cameras
 python ~/.claude/skills/joongyukvm/kvm_viewer.py --selftest
 ```
 업데이트: `git -C ~/.claude/skills/joongyukvm pull`

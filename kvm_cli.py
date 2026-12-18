@@ -1,18 +1,18 @@
 """KVM one-shot CLI for Claude: commands run in order.
 usage: python kvm_cli.py [cmd ...]
-  info | ports | shot PATH | crop PATH X0 Y0 X1 Y1 [SCALE]
+  info | ports | cameras | shot PATH | crop PATH X0 Y0 X1 Y1 [SCALE]
   click X Y | dbl X Y | rclick X Y | move X Y | drag X0 Y0 X1 Y1 | wheel N
   key COMBO (ctrl+f, enter, esc, alt+tab, win, f5, ctrl+shift+s ...) | type TEXT | sleep SEC
 X Y are pixels on the 1920x1080 capture frame.
-env: KVM_PORT (default: auto-detect CH340), KVM_CAM (default 1), KVM_BAUD (default 115200)
+env: KVM_PORT (default: auto-detect CH340), KVM_CAM_NAME (default USB Video), KVM_CAM (optional index), KVM_BAUD (default 115200)
 """
 import os, sys, time
 from pathlib import Path
+from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from kvm_viewer import CH9329, abs_frame, frame, CHAR
+from kvm_viewer import CH9329, abs_frame, frame, CHAR, cameras, open_capture
 
 W, H = 1920, 1080
-CAM = int(os.environ.get("KVM_CAM", "1"))
 MODS = {"ctrl": 0x01, "shift": 0x02, "alt": 0x04, "win": 0x08}
 NAMED = {"enter": 0x28, "esc": 0x29, "backspace": 0x2A, "tab": 0x2B, "space": 0x2C,
          "delete": 0x4C, "home": 0x4A, "end": 0x4D, "pgup": 0x4B, "pgdn": 0x4E,
@@ -42,16 +42,31 @@ def combo(k, s):
 
 
 def grab():
+    cap = open_capture(W, H, index=os.getenv("KVM_CAM"))
+    try:
+        img = None
+        for _ in range(10):  # skip stale buffered frames
+            ok, f = cap.read()
+            if ok:
+                img = f
+        if img is None:
+            raise SystemExit("capture failed (viewer must be closed)")
+        return img
+    finally:
+        cap.release()
+
+
+def save_frame(path, img):
     import cv2
-    cap = cv2.VideoCapture(CAM, cv2.CAP_DSHOW, [cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"),
-                                                 cv2.CAP_PROP_FRAME_WIDTH, W, cv2.CAP_PROP_FRAME_HEIGHT, H])
-    img = None
-    for _ in range(10):  # skip stale buffered frames
-        ok, f = cap.read()
-        if ok: img = f
-    cap.release()
-    if img is None: raise SystemExit("capture failed (check KVM_CAM; viewer must be closed)")
-    return img
+    target = Path(path).absolute()
+    if os.getenv("KVM_EXACT_PATH") != "1":
+        target = target.with_name(f"{target.stem}-{uuid4().hex}{target.suffix}")
+    # Use Python file I/O for Windows paths with non-ASCII characters.
+    ok, data = cv2.imencode(target.suffix, img)
+    if not ok:
+        raise SystemExit(f"Cannot encode {target}")
+    target.write_bytes(data.tobytes())
+    print("saved", target, flush=True)
 
 
 def main(argv):
@@ -67,14 +82,16 @@ def main(argv):
         if c == "ports":
             from serial.tools import list_ports
             for p in list_ports.comports(): print(p.device, p.description)
+        elif c == "cameras":
+            for camera in cameras(): print(camera)
         elif c == "info": print(kvm().info())
         elif c == "shot":
-            cv2.imwrite(argv[i], grab()); print("saved", argv[i]); i += 1
+            save_frame(argv[i], grab()); i += 1
         elif c == "crop":  # crop + upscale so small text is readable
             path, (x0, y0, x1, y1) = argv[i], map(int, argv[i + 1:i + 5]); i += 5
             s = 2.0
             if i < len(argv) and argv[i].replace(".", "").isdigit(): s = float(argv[i]); i += 1
-            cv2.imwrite(path, cv2.resize(grab()[y0:y1, x0:x1], None, fx=s, fy=s)); print("saved", path)
+            save_frame(path, cv2.resize(grab()[y0:y1, x0:x1], None, fx=s, fy=s))
         elif c in ("click", "dbl", "rclick", "move"):
             x, y = int(argv[i]) / W, int(argv[i + 1]) / H; i += 2
             d = kvm(); d.send(abs_frame(x, y)); time.sleep(0.1)

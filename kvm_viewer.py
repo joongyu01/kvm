@@ -1,11 +1,9 @@
 """DIY KVM 뷰어: HDMI 캡처(UVC) 화면 표시 + CH9329 시리얼로 서버에 키보드·마우스 입력.
 
-실행:  python kvm_viewer.py --port COM5            (캡처 0번, 115200bps)
-       python kvm_viewer.py --cam 1 --port COM5 --hangul-key lang1
+실행:  python kvm_viewer.py --port COM5            (USB Video 자동 선택, 115200bps)
+       python kvm_viewer.py --port COM5 --hangul-key lang1
        python kvm_viewer.py --selftest              (하드웨어 없이 변환 로직 검사)
-       python kvm_viewer.py --cam 9 --port loop:// --log
-                         (장치 없이 창 띄움: 격자 화면, 보낼 프레임을 콘솔에 출력)
-필요:  pip install opencv-python pyserial pillow    (tkinter는 파이썬 기본 포함)
+필요:  pip install opencv-python pyserial pillow cv2-enumerate-cameras    (tkinter는 파이썬 기본 포함)
 
 CH9329 프레임(WCH 프로토콜 V1.0, 공개 구현 4개로 교차 확인):
   57 AB | ADDR(00) | CMD | LEN | DATA | SUM(앞 모든 바이트 합의 하위 8비트)
@@ -15,6 +13,7 @@ CH9329 프레임(WCH 프로토콜 V1.0, 공개 구현 4개로 교차 확인):
   응답: CMD|0x80 성공, CMD|0xC0 실패(상태 E1~E6)
 """
 import argparse
+import os
 import threading
 import time
 
@@ -219,19 +218,56 @@ class CH9329:
 
 # ---------- 뷰어 ----------
 
+def cameras():
+    import cv2
+    from cv2_enumerate_cameras import enumerate_cameras
+    return enumerate_cameras(cv2.CAP_DSHOW)
+
+
+def select_capture(index=None):
+    # Device indices change after a reboot or hotplug. A legacy index may
+    # narrow the matches, but must never override the device identity.
+    name = os.environ.get("KVM_CAM_NAME", "USB Video").strip()
+    if not name:
+        raise SystemExit("Empty KVM_CAM_NAME")
+    matches = [d for d in cameras() if d.name == name and
+               (name != "USB Video" or (d.vid, d.pid) == (0x345F, 0x2109)) and
+               (index is None or str(d.index) == str(index))]
+    if len(matches) != 1:
+        raise SystemExit(f"Expected one {name!r} capture, got {len(matches)}. "
+                         "Check KVM_CAM_NAME and KVM_CAM with python kvm_cli.py cameras")
+    return matches[0]
+
+
+def open_capture(width, height, sharp=False, index=None):
+    import cv2
+    device = select_capture(index)
+    # Use the same backend for enumeration and capture. Set FOURCC at open.
+    cap = cv2.VideoCapture(device.index, cv2.CAP_DSHOW, [
+        cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*("YUY2" if sharp else "MJPG")),
+        cv2.CAP_PROP_FRAME_WIDTH, width, cv2.CAP_PROP_FRAME_HEIGHT, height])
+    try:
+        if not cap.isOpened():
+            raise SystemExit(f"Cannot open {device}")
+        # Reject a device change during open before reading any frame.
+        current = select_capture(index)
+        if (current.index, current.path) != (device.index, device.path):
+            raise SystemExit("Capture device changed during open")
+        return cap
+    except BaseException:
+        cap.release()
+        raise
+
+
 def run(args):
     import tkinter as tk
     import cv2
     from PIL import Image, ImageTk
 
+    cap = open_capture(args.width, args.height, args.sharp, args.cam)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     kvm = CH9329(args.port, args.baud, args.delay, args.hangul_key, args.log) if args.port else None
-    # MJPG: 1080p60(압축) / YUY2: 무압축이라 글자 선명, 대신 1080p 초당 10장
-    # FOURCC를 open 인자로 줘야 적용된다(나중에 set 하면 DSHOW가 YUY2로 되돌아가 10fps로 떨어짐)
-    cap = cv2.VideoCapture(args.cam, cv2.CAP_DSHOW, [
-        cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*("YUY2" if args.sharp else "MJPG")),
-        cv2.CAP_PROP_FRAME_WIDTH, args.width, cv2.CAP_PROP_FRAME_HEIGHT, args.height])
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # 쌓인 옛 프레임 대신 최신 화면
-    latest = [None if cap.isOpened() else test_pattern(args.width, args.height)]
+    latest = [None]
     alive = [True]
 
     def grab():
@@ -250,8 +286,7 @@ def run(args):
     bar.pack(side="top", fill="x")
     view = tk.Label(root, bg="black", cursor="crosshair", takefocus=1)
     view.pack(fill="both", expand=True)
-    status = tk.StringVar(value=(kvm.info() if kvm else "보기 전용(--port 없음)")
-                          + ("" if cap.isOpened() else f" | 캡처 장치 {args.cam}번 열기 실패"))
+    status = tk.StringVar(value=kvm.info() if kvm else "보기 전용(--port 없음)")
     keys = Keys()
     st = {"btn": 0, "box": (0, 0, 1, 1), "last": 0.0, "pending": None, "stop": False}
 
@@ -478,7 +513,7 @@ def selftest():
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--cam", type=int, default=0, help="캡처 장치 번호")
+    p.add_argument("--cam", type=int, default=os.getenv("KVM_CAM"), help="확인한 캡처 장치 번호로 한정")
     p.add_argument("--port", help="CH340G COM 포트 (없으면 보기 전용)")
     p.add_argument("--baud", type=int, default=115200, help="CH9329 보드레이트(기본 115200)")
     p.add_argument("--width", type=int, default=1920)

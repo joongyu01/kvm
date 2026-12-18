@@ -21,20 +21,22 @@ description: DIY USB KVM(HDMI 캡처 동글 + CH340 USB-TTL + CH9329)로 다른 
 
 ## 설치 (스킬 폴더: ~/.claude/skills/joongyukvm/)
 ```
-pip install pyserial opencv-python numpy
+pip install pyserial opencv-python numpy pillow cv2-enumerate-cameras
 python kvm_viewer.py --selftest      # 장치 없이 변환 로직 검사, "selftest OK"
 python kvm_cli.py ports              # COM 포트 확인
 python kvm_cli.py info               # "CH9329 ... 서버USB 연결" 이면 정상
 ```
-- 캡처 장치 번호(KVM_CAM, 기본 1)를 확인한다. **0번은 보통 노트북 카메라다. 사용자 동의 없이 0번을 열지 않는다.**
+- 장치 번호는 연결 순서에 따라 바뀐다. 뷰어와 CLI는 DirectShow에서 USB Video(345F:2109) 한 대만 자동으로 선택한다. 일치하는 장치가 없거나 여러 대면 캡처를 중단한다.
+- `python kvm_cli.py cameras`로 영상을 열지 않고 이름과 번호를 확인한다. 다른 캡처 동글을 쓰는 경우 사용자 확인 후 `KVM_CAM_NAME`에 정확한 장치 이름을 지정한다. `KVM_CAM`과 뷰어의 `--cam`은 일치하는 장치 중 번호를 한정할 때만 사용한다. 웹캠을 임의로 열지 않는다.
 - COM 포트가 여러 개면 `KVM_PORT=COM9`처럼 지정한다.
 
 ## 두 가지 쓰는 법
-1. 사람이 직접: `python kvm_viewer.py --cam 1 --port COM9`
+1. 사람이 직접: `python kvm_viewer.py --port COM9`
    창 안의 마우스와 키보드가 대상 PC로 간다. 상단 버튼: Ctrl+Alt+Del, Win, Alt+Tab, 한/영, 클립보드 입력(한글 가능), 입력 중지.
 2. Claude가 조작: `python kvm_cli.py <명령...>` (명령을 이어 쓰면 차례로 실행)
    - `shot 경로` 전체 화면(1920x1080) 저장
    - `crop 경로 x0 y0 x1 y1 [배율]` 잘라서 확대 저장(작은 글자 읽기용)
+   - `shot`과 `crop`은 매번 파일명에 고유 ID를 붙인다. 직전 출력의 `saved ` 뒤에 나온 절대 경로를 그대로 열어 최신 화면을 확인한다. 요청 경로를 추측해서 열지 않는다. 고정 파일명이 필요한 기존 자동화에서만 `KVM_EXACT_PATH=1`을 쓴다.
    - `click X Y` / `dbl X Y` / `rclick X Y` / `move X Y` / `wheel N`(+위 −아래)
    - `key ctrl+s` / `key enter` / `key alt+tab` / `key win` / `key hangul`
    - `type 텍스트` (한글은 한/영 전환해서 친다)
